@@ -104,6 +104,25 @@ A read is answered like this:
 - **New events:** there are no subscriptions, so repeat a read with `after` set to the last position you have seen.
 - **Errors** are [problem details](https://www.rfc-editor.org/rfc/rfc9457), for example with the status `400` for a misspelled member of the request.
 
+### Appending events
+
+The API is read-only unless you allow clients to append:
+
+```php
+HttpApiOptions::create(allowAppend: true);
+```
+
+This defines a course, unless it exists already. In that case the answer is a `409`, and nothing is appended:
+
+```shell
+curl http://127.0.0.1:8080/append --json '{
+  "events": [{"type": "CourseDefined", "tags": ["course:c2"], "data": "{\"capacity\":10}"}],
+  "condition": {"failIfEventsMatch": {"items": [{"types": ["CourseDefined"], "tags": ["course:c2"]}]}}
+}'
+```
+
+The answer contains the position of the last appended event, for example `{"position":"4"}`.
+
 ### In an existing application
 
 Set `basePath` and route all requests below that path to the handler. The API is then protected by whatever protects the route.
