@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Wwwision\DCBEventStoreHttpServer;
+
+use InvalidArgumentException;
+use SensitiveParameter;
+
+/**
+ * Options for the {@see HttpApiRequestHandler}
+ */
+final class HttpApiOptions
+{
+    /**
+     * @param list<string> $allowedOrigins
+     * @param list<string>|null $allowedHosts
+     */
+    private function __construct(
+        public readonly string $basePath,
+        public readonly string $storeName,
+        public readonly string|null $token,
+        public readonly array $allowedOrigins,
+        public readonly array|null $allowedHosts,
+    ) {}
+
+    /**
+     * NOTE: this method is meant to be used with named arguments, since additional parameters might be added in the future
+     *
+     * @param string $basePath Path under which the API is mounted, for example "/dcb"
+     * @param string $storeName Name of the event store that is displayed to clients
+     * @param string|null $token Bearer token that clients have to send. Without one, the handler answers everyone who can reach it
+     * @param list<string> $allowedOrigins Origins of web pages that may use the API (CORS), for example "https://tool.example"
+     * @param list<string>|null $allowedHosts If specified, only requests to one of these host names (without port) are answered. Should be set for servers on the loopback interface, to prevent DNS rebinding
+     */
+    public static function create(
+        string $basePath = '',
+        string $storeName = 'dcb-eventstore',
+        #[SensitiveParameter]
+        string|null $token = null,
+        array $allowedOrigins = [],
+        array|null $allowedHosts = null,
+    ): self {
+        if ($token === '') {
+            throw new InvalidArgumentException('The token must not be empty', 1798289401);
+        }
+        foreach ($allowedOrigins as $origin) {
+            if (preg_match('~^[a-z][a-z0-9+.-]*://[^/*\s,A-Z]+$~D', $origin) !== 1) {
+                throw new InvalidArgumentException(sprintf('Expected an origin such as https://tool.example, in lower case and without a path or wildcard, given: "%s"', $origin), 1798289402);
+            }
+        }
+        $basePath = trim($basePath, '/');
+        return new self($basePath === '' ? '' : "/$basePath", $storeName, $token, $allowedOrigins, $allowedHosts);
+    }
+}
