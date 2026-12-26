@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Wwwision\DCBEventStoreHttpServer;
 
-use Closure;
 use Exception;
+use InvalidArgumentException;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -32,15 +32,11 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
 {
     private readonly HttpApiOptions $options;
 
-    /**
-     * @param EventAppender|null $appender If specified, clients can append events. Otherwise, the API is read-only
-     */
     public function __construct(
         private readonly EventStore $eventStore,
         private readonly ResponseFactoryInterface $responseFactory,
         private readonly StreamFactoryInterface $streamFactory,
         HttpApiOptions|null $options = null,
-        private readonly EventAppender|null $appender = null,
         private readonly LoggerInterface $logger = new NullLogger(),
     ) {
         $this->options = $options ?? HttpApiOptions::create();
@@ -105,7 +101,7 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
             'version' => '0.1',
             'store' => ['name' => $this->options->storeName],
             'capabilities' => [
-                'append' => $this->appender !== null,
+                'append' => $this->options->allowAppend,
                 'idempotentAppend' => false,
                 'readBackwards' => true,
                 'subscribe' => false,
@@ -115,8 +111,12 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
 
     private function head(): string|null
     {
-        $last = $this->readEvents(Query::all(), ReadOptions::create(limit: 1, backwards: true))[0] ?? null;
-        return $last === null ? null : (string) $last->position->value;
+        try {
+            $head = $this->eventStore->head();
+        } catch (Exception $e) {
+            throw Problem::storeUnavailable($e);
+        }
+        return $head === null ? null : (string) $head->value;
     }
 
     /**
@@ -164,9 +164,20 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
      */
     private function append(ServerRequestInterface $request): array
     {
-        $appender = $this->appender ?? throw Problem::notSupported('This server is read-only');
+        if (!$this->options->allowAppend) {
+            throw Problem::notSupported('This server is read-only');
+        }
         $appendRequest = AppendRequest::fromJson(self::jsonBody($request));
-        $position = self::callStore(static fn() => $appender->append($appendRequest->events, $appendRequest->condition));
+        try {
+            $position = $this->eventStore->append($appendRequest->events, $appendRequest->condition);
+        } catch (ConditionalAppendFailed) {
+            throw Problem::appendConditionFailed();
+        } catch (InvalidArgumentException $e) {
+            // for example data that the database can't store unchanged
+            throw Problem::invalidRequest($e->getMessage());
+        } catch (Exception $e) {
+            throw Problem::storeUnavailable($e);
+        }
         return ['position' => (string) $position->value];
     }
 
@@ -175,21 +186,9 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
      */
     private function readEvents(Query $query, ReadOptions $options): array
     {
-        // the events are fetched lazily, so the iteration can fail, too
-        return self::callStore(fn() => iterator_to_array($this->eventStore->read($query, $options), false));
-    }
-
-    /**
-     * @template T
-     * @param Closure(): T $call
-     * @return T
-     */
-    private static function callStore(Closure $call): mixed
-    {
         try {
-            return $call();
-        } catch (ConditionalAppendFailed) {
-            throw Problem::appendConditionFailed();
+            // the events are fetched lazily, so the iteration can fail, too
+            return iterator_to_array($this->eventStore->read($query, $options), false);
         } catch (Exception $e) {
             throw Problem::storeUnavailable($e);
         }

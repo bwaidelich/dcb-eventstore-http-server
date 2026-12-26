@@ -11,15 +11,13 @@ const { run } = await import(pathToFileURL(resolve(repository, 'conformance/src/
 const always = ['type and tags are returned'];
 const binary = 'binary event data is returned unchanged';
 const defaults = 'the default content types are accepted and may be left out';
-const exact = 'types and tags match exactly';
-// all others are limitations of dcb-eventstore-doctrine 7.0
+// all others are limitations of dcb-eventstore-doctrine
 const known = {
   sqlite: [],
-  // replaces invalid UTF-8 in event data, compares event types case-insensitively
-  mariadb: [binary, exact],
-  // rejects invalid UTF-8 in event data, compares event types case-insensitively
-  mysql: [binary, defaults, exact],
-  // cuts event data at a NUL byte, rejects invalid UTF-8
+  // reject invalid UTF-8 in event data
+  mariadb: [binary, defaults],
+  mysql: [binary, defaults],
+  // rejects NUL bytes and invalid UTF-8 in event data
   pgsql: ['event data is returned unchanged', binary, defaults],
 };
 const database = process.env.DCB_TEST_DATABASE ?? 'sqlite';

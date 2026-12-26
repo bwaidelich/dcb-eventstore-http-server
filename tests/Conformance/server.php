@@ -15,7 +15,6 @@ use Psr\Log\AbstractLogger;
 use Wwwision\DCBEventStoreDoctrine\DoctrineEventStore;
 use Wwwision\DCBEventStoreHttpServer\HttpApiOptions;
 use Wwwision\DCBEventStoreHttpServer\HttpApiRequestHandler;
-use Wwwision\DCBEventStoreHttpServer\Tests\Conformance\LockingAppender;
 
 require __DIR__ . '/../../vendor/autoload.php';
 
@@ -31,9 +30,8 @@ $handler = new HttpApiRequestHandler(
     $eventStore,
     $factory,
     $factory,
-    HttpApiOptions::create(token: 'secret', allowedHosts: ['127.0.0.1']),
-    new LockingAppender($eventStore, sys_get_temp_dir() . '/dcb-conformance.lock'),
-    new class extends AbstractLogger {
+    HttpApiOptions::create(allowAppend: true, token: 'secret', allowedHosts: ['127.0.0.1']),
+    logger: new class extends AbstractLogger {
         public function log($level, string|Stringable $message, array $context = []): void
         {
             $reason = $context['reason'] ?? '';

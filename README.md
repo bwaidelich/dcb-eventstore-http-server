@@ -104,6 +104,25 @@ A read is answered like this:
 - **New events:** there are no subscriptions, so repeat a read with `after` set to the last position you have seen.
 - **Errors** are [problem details](https://www.rfc-editor.org/rfc/rfc9457), for example with the status `400` for a misspelled member of the request.
 
+### Appending events
+
+The API is read-only unless you allow clients to append:
+
+```php
+HttpApiOptions::create(allowAppend: true);
+```
+
+This defines a course, unless it exists already. In that case the answer is a `409`, and nothing is appended:
+
+```shell
+curl http://127.0.0.1:8080/append --json '{
+  "events": [{"type": "CourseDefined", "tags": ["course:c2"], "data": "{\"capacity\":10}"}],
+  "condition": {"failIfEventsMatch": {"items": [{"types": ["CourseDefined"], "tags": ["course:c2"]}]}}
+}'
+```
+
+The answer contains the position of the last appended event, for example `{"position":"4"}`.
+
 ### In an existing application
 
 Set `basePath` and route all requests below that path to the handler. The API is then protected by whatever protects the route.
@@ -184,6 +203,7 @@ All options of `HttpApiOptions::create()`:
 |---|---|---|
 | `basePath` | | Path under which the API is mounted, for example `/dcb` |
 | `storeName` | `dcb-eventstore` | Name that is displayed to clients |
+| `allowAppend` | `false` | Whether clients can append events |
 | `token` | none | Bearer token that clients have to send |
 | `allowedOrigins` | none | Origins of web pages that may use the API (CORS), for example `https://tool.example` |
 | `allowedHosts` | all | Host names that are answered. Set this for servers on the loopback interface, to prevent DNS rebinding |
@@ -195,22 +215,14 @@ If clients get a `401` although they send the correct token, the web server migh
 | Capability | |
 |---|---|
 | Reading, also backwards | ✓ |
-| Appending | Only with an `EventAppender`, see below |
+| Appending | ✓, if `allowAppend` is set |
 | Subscriptions | – |
 
-- **Appending** is off by default. The API has to return the position of the last appended event, but `EventStore::append()` returns nothing, and reading the position afterwards is wrong if someone else writes in between. If you can determine it reliably, implement `EventAppender` and pass it to the handler.
 - **Event ids and content types** can't be stored, so an append with an `id`, or with a `contentType` other than the default, is rejected.
 - **Metadata** values that aren't strings are returned as JSON, because the API only knows strings.
 - **Event types and tags** have to comply with the rules of `dcb-eventstore`. A query for others matches nothing.
 - **Order:** the API demands that no event appears behind one that was read already. `dcb-eventstore-doctrine` guarantees this from version 7.0. The handler can't make up for an event store that doesn't.
-
-### Known limitations of dcb-eventstore-doctrine
-
-The [conformance tests](https://github.com/dcb-events/dcb-http-api/tree/main/conformance) found these with version 7.0.1:
-
-- MySQL/MariaDB compare event types case-insensitively, in queries and append conditions. `foo` matches `Foo`, too.
-- MariaDB replaces bytes in event data that aren't valid UTF-8 with `?`. MySQL and PostgreSQL reject such data.
-- PostgreSQL cuts event data at the first NUL byte.
+- **Event data** has to be valid UTF-8 for MySQL/MariaDB and PostgreSQL, and PostgreSQL doesn't allow NUL bytes. Appends with other data are rejected.
 
 ## Tests
 
