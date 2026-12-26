@@ -1,0 +1,6 @@
+.phpunit.cache/
+vendor/
+node_modules/
+.php-cs-fixer.cache
+composer.lock
+tests/Conformance/server.log
