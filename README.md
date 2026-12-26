@@ -6,11 +6,8 @@ A [PSR-15](https://www.php-fig.org/psr/psr-15/) request handler that offers any 
 
 ## Installation
 
-The package is not on Packagist yet, so Composer needs to know the repository:
-
 ```shell
-composer config repositories.dcb-eventstore-http-server vcs https://github.com/bwaidelich/dcb-eventstore-http-server
-composer require wwwision/dcb-eventstore-http-server:dev-main
+composer require wwwision/dcb-eventstore-http-server
 ```
 
 It works with any [PSR-7](https://www.php-fig.org/psr/psr-7/) implementation and any [adapter](https://github.com/bwaidelich/dcb-eventstore#adapters) for `dcb-eventstore`. The examples use these:
