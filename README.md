@@ -4,13 +4,23 @@ A [PSR-15](https://www.php-fig.org/psr/psr-15/) request handler that offers any 
 
 > Draft, like the API it implements (version 0.1).
 
-## Usage
-
-The handler works with any PSR-7 implementation. This example is a complete server:
+## Installation
 
 ```shell
-composer require wwwision/dcb-eventstore-http-server wwwision/dcb-eventstore-doctrine guzzlehttp/psr7 laminas/laminas-httphandlerrunner
+composer require wwwision/dcb-eventstore-http-server
 ```
+
+It works with any [PSR-7](https://www.php-fig.org/psr/psr-7/) implementation and any [adapter](https://github.com/bwaidelich/dcb-eventstore#adapters) for `dcb-eventstore`. The examples use these:
+
+```shell
+composer require wwwision/dcb-eventstore-doctrine guzzlehttp/psr7 laminas/laminas-httphandlerrunner
+```
+
+## Usage
+
+### Standalone server
+
+This is a complete, read-only server for an existing event table:
 
 ```php
 <?php
@@ -33,21 +43,142 @@ $handler = new HttpApiRequestHandler(
     DoctrineEventStore::create($connection, eventTableName: 'events'),
     responseFactory: $factory,
     streamFactory: $factory,
-    options: HttpApiOptions::create(allowedHosts: ['127.0.0.1', 'localhost']),
+    options: HttpApiOptions::create(
+        storeName: 'My event store',
+        allowedHosts: ['127.0.0.1', 'localhost'],
+    ),
 );
 (new SapiEmitter())->emit($handler->handle(ServerRequest::fromGlobals()));
 ```
 
+Adjust the name of the event table and start it with the web server that is built into PHP:
+
 ```shell
 DCB_DSN='pdo-mysql://user:password@127.0.0.1:3306/database' php -S 127.0.0.1:8080 index.php
-curl http://127.0.0.1:8080/read --json '{"backwards": true, "limit": 10}'
 ```
 
-In an existing application, route all requests below a path to the handler and set `basePath`.
+For PostgreSQL the DSN starts with `pdo-pgsql://`. The built-in web server is only meant for local use. In production, route all requests to `index.php` with a web server like nginx, and read [Security](#security) first.
+
+### Requests
+
+The [specification](https://github.com/dcb-events/dcb-http-api/blob/main/specification.md) describes all requests. These are the ones to start with:
+
+```shell
+# What the server supports
+curl http://127.0.0.1:8080/
+
+# The 10 latest events
+curl http://127.0.0.1:8080/read --json '{"backwards": true, "limit": 10}'
+
+# All events of one course that are of one of two types
+curl http://127.0.0.1:8080/read --json '{"query": {"items": [{"types": ["CourseDefined", "StudentSubscribed"], "tags": ["course:c1"]}]}}'
+
+# A single event
+curl http://127.0.0.1:8080/events/1
+
+# The position of the last event
+curl http://127.0.0.1:8080/head
+```
+
+A read is answered like this:
+
+```json
+{
+  "events": [
+    {
+      "position": "1",
+      "recordedAt": "2026-12-26T13:00:00.000Z",
+      "event": {
+        "type": "CourseDefined",
+        "tags": ["course:c1"],
+        "data": "{\"id\":\"c1\",\"capacity\":10}"
+      }
+    }
+  ],
+  "next": null,
+  "head": "3"
+}
+```
+
+- **Pages:** a response has 100 events by default and 1000 at most. If `next` is not `null`, repeat the request with `"after": "<next>"` to get the next page.
+- **New events:** there are no subscriptions, so repeat a read with `after` set to the last position you have seen.
+- **Errors** are [problem details](https://www.rfc-editor.org/rfc/rfc9457), for example with the status `400` for a misspelled member of the request.
+
+### In an existing application
+
+Set `basePath` and route all requests below that path to the handler. The API is then protected by whatever protects the route.
+
+With [Slim](https://www.slimframework.com/):
+
+```php
+$handler = new HttpApiRequestHandler($eventStore, $factory, $factory, HttpApiOptions::create(basePath: '/dcb'));
+
+$app->any('/dcb[/{path:.*}]', fn(ServerRequestInterface $request) => $handler->handle($request));
+```
+
+With Symfony and its [PSR-7 bridge](https://symfony.com/doc/current/components/psr7.html) (`composer require symfony/psr-http-message-bridge`):
+
+```php
+use GuzzleHttp\Psr7\HttpFactory;
+use Symfony\Bridge\PsrHttpMessage\Factory\HttpFoundationFactory;
+use Symfony\Bridge\PsrHttpMessage\Factory\PsrHttpFactory;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Routing\Attribute\Route;
+use Wwwision\DCBEventStore\EventStore;
+use Wwwision\DCBEventStoreHttpServer\HttpApiOptions;
+use Wwwision\DCBEventStoreHttpServer\HttpApiRequestHandler;
+
+final class DcbHttpApiController
+{
+    public function __construct(private readonly EventStore $eventStore) {}
+
+    #[Route('/dcb{path}', requirements: ['path' => '(/.*)?'])]
+    public function __invoke(Request $request): Response
+    {
+        $factory = new HttpFactory();
+        $handler = new HttpApiRequestHandler($this->eventStore, $factory, $factory, HttpApiOptions::create(basePath: '/dcb'));
+        $psrRequest = (new PsrHttpFactory($factory, $factory, $factory, $factory))->createRequest($request);
+        return (new HttpFoundationFactory())->createResponse($handler->handle($psrRequest));
+    }
+}
+```
+
+### For web pages
+
+Browsers only let web pages of another origin use the API if that origin is allowed:
+
+```php
+HttpApiOptions::create(
+    token: getenv('DCB_TOKEN'),
+    allowedOrigins: ['https://tool.example', 'http://localhost:5173'],
+);
+```
+
+```js
+const response = await fetch('https://events.example/read', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  body: JSON.stringify({ backwards: true, limit: 50 }),
+});
+const { events, next, head } = await response.json();
+```
+
+If the handler is part of an application, make sure that its authentication lets `OPTIONS` requests through, because browsers send those without credentials.
+
+### Finding out why the event store fails
+
+If the event store fails, clients get a `503` without a reason, because that could disclose internals. Pass a [PSR-3](https://www.php-fig.org/psr/psr-3/) logger to log it:
+
+```php
+new HttpApiRequestHandler($eventStore, $factory, $factory, logger: $logger);
+```
 
 ## Security
 
 **The API exposes every event in the store.** The handler has no protection by default, because it can't know how it is reached. Set a `token` or put it behind the authentication of your application, and use TLS, unless it only listens on the loopback interface.
+
+All options of `HttpApiOptions::create()`:
 
 | Option | Default | |
 |---|---|---|
@@ -58,7 +189,7 @@ In an existing application, route all requests below a path to the handler and s
 | `allowedOrigins` | none | Origins of web pages that may use the API (CORS), for example `https://tool.example` |
 | `allowedHosts` | all | Host names that are answered. Set this for servers on the loopback interface, to prevent DNS rebinding |
 
-Failures of the event store are answered with `503` without a reason. Pass a PSR-3 `logger` to find out more.
+If clients get a `401` although they send the correct token, the web server might not pass the `Authorization` header to PHP. Apache with PHP-FPM needs `CGIPassAuth On` for that.
 
 ## What is supported
 
