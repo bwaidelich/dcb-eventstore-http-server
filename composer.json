@@ -1,0 +1,49 @@
+{
+  "name": "wwwision/dcb-eventstore-http-server",
+  "description": "PSR-15 request handler that offers any wwwision/dcb-eventstore via the DCB HTTP API",
+  "type": "library",
+  "license": "MIT",
+  "authors": [
+    {
+      "name": "Bastian Waidelich",
+      "email": "b.waidelich@wwwision.de"
+    }
+  ],
+  "require": {
+    "php": ">=8.3",
+    "psr/http-factory": "^1",
+    "psr/http-message": "^1.1 || ^2",
+    "psr/http-server-handler": "^1",
+    "psr/log": "^2 || ^3",
+    "wwwision/dcb-eventstore": "^5.0.1"
+  },
+  "require-dev": {
+    "friendsofphp/php-cs-fixer": "^3.88",
+    "guzzlehttp/psr7": "^2.7",
+    "laminas/laminas-httphandlerrunner": "^2.11",
+    "phpstan/phpstan": "^2",
+    "phpunit/phpunit": "^12.1",
+    "wwwision/dcb-eventstore-doctrine": "^7"
+  },
+  "autoload": {
+    "psr-4": {
+      "Wwwision\\DCBEventStoreHttpServer\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Wwwision\\DCBEventStoreHttpServer\\Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "test:phpstan": "phpstan",
+    "test:cs": "php-cs-fixer check",
+    "test:cs:fix": "php-cs-fixer fix",
+    "test:unit": "phpunit",
+    "test": [
+      "@test:phpstan",
+      "@test:cs",
+      "@test:unit"
+    ]
+  }
+}

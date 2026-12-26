@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests (PHP ${{ matrix.php-version }}, ${{ matrix.dependencies }} deps)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { php-version: '8.3', dependencies: 'lowest' }
+          - { php-version: '8.3', dependencies: 'highest' }
+          - { php-version: '8.5', dependencies: 'highest' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+      - run: composer validate --strict
+      - run: composer update --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
+      - run: composer test:unit
+      - if: matrix.dependencies == 'highest'
+        run: composer test:phpstan
+      - if: matrix.php-version == '8.3' && matrix.dependencies == 'highest'
+        run: composer test:cs
+
+  conformance:
+    name: conformance (${{ matrix.database }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - database: sqlite
+          - database: mariadb
+            image: 'mariadb:11.4'
+            port: 3306
+            dsn: 'pdo-mysql://root:password@127.0.0.1:3306/dcb'
+          - database: mysql
+            image: 'mysql:8.4'
+            port: 3306
+            dsn: 'pdo-mysql://root:password@127.0.0.1:3306/dcb'
+          - database: pgsql
+            image: 'postgres:17'
+            port: 5432
+            dsn: 'pdo-pgsql://postgres:password@127.0.0.1:5432/dcb'
+    env:
+      DCB_TEST_DATABASE: ${{ matrix.database }}
+      DCB_TEST_DSN: ${{ matrix.dsn }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: dcb-events/dcb-http-api
+          ref: a273d2316baae1f8c061a3d63ee70ba4a380d868
+          path: dcb-http-api
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_sqlite, pdo_mysql, pdo_pgsql
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: composer update --no-progress
+      - run: npm ci
+        working-directory: dcb-http-api/conformance
+      - name: Start the database
+        if: matrix.image
+        run: |
+          docker run -d -p ${{ matrix.port }}:${{ matrix.port }} \
+            -e MARIADB_ROOT_PASSWORD=password -e MARIADB_DATABASE=dcb \
+            -e MYSQL_ROOT_PASSWORD=password -e MYSQL_DATABASE=dcb \
+            -e POSTGRES_PASSWORD=password -e POSTGRES_DB=dcb \
+            ${{ matrix.image }}
+          for _ in $(seq 60); do php tests/Conformance/server.php 2> /dev/null && exit; sleep 2; done
+          php tests/Conformance/server.php
+      - run: tests/Conformance/run.sh dcb-http-api
