@@ -111,8 +111,12 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
 
     private function head(): string|null
     {
-        $last = $this->readEvents(Query::all(), ReadOptions::create(limit: 1, backwards: true))[0] ?? null;
-        return $last === null ? null : (string) $last->position->value;
+        try {
+            $head = $this->eventStore->head();
+        } catch (Exception $e) {
+            throw Problem::storeUnavailable($e);
+        }
+        return $head === null ? null : (string) $head->value;
     }
 
     /**

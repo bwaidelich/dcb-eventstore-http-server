@@ -265,6 +265,11 @@ final class HttpApiRequestHandlerTest extends TestCase
                 });
             }
 
+            public function head(): SequencePosition
+            {
+                return SequencePosition::fromInteger(1);
+            }
+
             public function append(Events|Event $events, AppendCondition|null $condition = null): SequencePosition
             {
                 throw new RuntimeException('secret host');
@@ -280,7 +285,7 @@ final class HttpApiRequestHandlerTest extends TestCase
             }
         };
         $factory = new HttpFactory();
-        $response = (new HttpApiRequestHandler($this->eventStore, $factory, $factory, logger: $logger))->handle(new ServerRequest('GET', '/head'));
+        $response = (new HttpApiRequestHandler($this->eventStore, $factory, $factory, logger: $logger))->handle(new ServerRequest('POST', '/read', ['Content-Type' => 'application/json'], '{}'));
         self::assertProblem(503, 'store-unavailable', $response);
         self::assertStringNotContainsString('secret', (string) $response->getBody());
         self::assertSame(['secret host'], $logger->reasons);
@@ -293,6 +298,11 @@ final class HttpApiRequestHandlerTest extends TestCase
             public function read(Query $query, ReadOptions|null $options = null): SequencedEvents
             {
                 return SequencedEvents::fromArray([]);
+            }
+
+            public function head(): SequencePosition|null
+            {
+                return null;
             }
 
             public function append(Events|Event $events, AppendCondition|null $condition = null): SequencePosition
