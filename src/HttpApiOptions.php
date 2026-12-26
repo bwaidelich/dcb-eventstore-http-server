@@ -19,6 +19,7 @@ final class HttpApiOptions
     private function __construct(
         public readonly string $basePath,
         public readonly string $storeName,
+        public readonly bool $allowAppend,
         public readonly string|null $token,
         public readonly array $allowedOrigins,
         public readonly array|null $allowedHosts,
@@ -29,6 +30,7 @@ final class HttpApiOptions
      *
      * @param string $basePath Path under which the API is mounted, for example "/dcb"
      * @param string $storeName Name of the event store that is displayed to clients
+     * @param bool $allowAppend Whether clients can append events. Otherwise, the API is read-only
      * @param string|null $token Bearer token that clients have to send. Without one, the handler answers everyone who can reach it
      * @param list<string> $allowedOrigins Origins of web pages that may use the API (CORS), for example "https://tool.example"
      * @param list<string>|null $allowedHosts If specified, only requests to one of these host names (without port) are answered. Should be set for servers on the loopback interface, to prevent DNS rebinding
@@ -36,6 +38,7 @@ final class HttpApiOptions
     public static function create(
         string $basePath = '',
         string $storeName = 'dcb-eventstore',
+        bool $allowAppend = false,
         #[SensitiveParameter]
         string|null $token = null,
         array $allowedOrigins = [],
@@ -50,6 +53,6 @@ final class HttpApiOptions
             }
         }
         $basePath = trim($basePath, '/');
-        return new self($basePath === '' ? '' : "/$basePath", $storeName, $token, $allowedOrigins, $allowedHosts);
+        return new self($basePath === '' ? '' : "/$basePath", $storeName, $allowAppend, $token, $allowedOrigins, $allowedHosts);
     }
 }

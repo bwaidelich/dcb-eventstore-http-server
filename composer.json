@@ -15,7 +15,7 @@
     "psr/http-message": "^1.1 || ^2",
     "psr/http-server-handler": "^1",
     "psr/log": "^2 || ^3",
-    "wwwision/dcb-eventstore": "^5.0.1"
+    "wwwision/dcb-eventstore": "^6.0"
   },
   "require-dev": {
     "friendsofphp/php-cs-fixer": "^3.88",
@@ -23,7 +23,7 @@
     "laminas/laminas-httphandlerrunner": "^2.11",
     "phpstan/phpstan": "^2",
     "phpunit/phpunit": "^12.1",
-    "wwwision/dcb-eventstore-doctrine": "^7"
+    "wwwision/dcb-eventstore-doctrine": "^8"
   },
   "autoload": {
     "psr-4": {

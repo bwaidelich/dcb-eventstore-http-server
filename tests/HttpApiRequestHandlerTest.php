@@ -27,7 +27,6 @@ use Wwwision\DCBEventStore\ReadOptions;
 use Wwwision\DCBEventStore\SequencedEvent\SequencedEvent;
 use Wwwision\DCBEventStore\SequencedEvent\SequencedEvents;
 use Wwwision\DCBEventStore\SequencedEvent\SequencePosition;
-use Wwwision\DCBEventStoreHttpServer\EventAppender;
 use Wwwision\DCBEventStoreHttpServer\HttpApiOptions;
 use Wwwision\DCBEventStoreHttpServer\HttpApiRequestHandler;
 
@@ -266,7 +265,10 @@ final class HttpApiRequestHandlerTest extends TestCase
                 });
             }
 
-            public function append(Events|Event $events, AppendCondition|null $condition = null): void {}
+            public function append(Events|Event $events, AppendCondition|null $condition = null): SequencePosition
+            {
+                throw new RuntimeException('secret host');
+            }
         };
         $logger = new class extends AbstractLogger {
             /** @var array<mixed> */
@@ -282,6 +284,23 @@ final class HttpApiRequestHandlerTest extends TestCase
         self::assertProblem(503, 'store-unavailable', $response);
         self::assertStringNotContainsString('secret', (string) $response->getBody());
         self::assertSame(['secret host'], $logger->reasons);
+        self::assertProblem(503, 'store-unavailable', $this->send('POST', '/append', '{"events": [{"type": "T", "tags": [], "data": ""}]}', append: true));
+    }
+
+    public function test_events_that_the_store_rejects_are_invalid(): void
+    {
+        $this->eventStore = new class implements EventStore {
+            public function read(Query $query, ReadOptions|null $options = null): SequencedEvents
+            {
+                return SequencedEvents::fromArray([]);
+            }
+
+            public function append(Events|Event $events, AppendCondition|null $condition = null): SequencePosition
+            {
+                throw new InvalidArgumentException('Not storable');
+            }
+        };
+        self::assertProblem(400, 'invalid-request', $this->send('POST', '/append', '{"events": [{"type": "T", "tags": [], "data": ""}]}', append: true));
     }
 
     public function test_base_path(): void
@@ -370,19 +389,10 @@ final class HttpApiRequestHandlerTest extends TestCase
     private function send(string $method, string $path, string|null $body = null, array $headers = [], HttpApiOptions|null $options = null, bool $append = false): ResponseInterface
     {
         $factory = new HttpFactory();
-        $appender = new class ($this->eventStore) implements EventAppender {
-            public function __construct(private readonly EventStore $eventStore) {}
-
-            public function append(Events $events, AppendCondition|null $condition): SequencePosition
-            {
-                $this->eventStore->append($events, $condition);
-                return $this->eventStore->read(Query::all(), ReadOptions::create(backwards: true))->first()->position ?? throw new RuntimeException('No events');
-            }
-        };
         if ($body !== null) {
             $headers += ['Content-Type' => 'application/json'];
         }
-        return (new HttpApiRequestHandler($this->eventStore, $factory, $factory, $options, $append ? $appender : null))
+        return (new HttpApiRequestHandler($this->eventStore, $factory, $factory, $options ?? HttpApiOptions::create(allowAppend: $append)))
             ->handle(new ServerRequest($method, "http://localhost$path", $headers, $body));
     }
 
