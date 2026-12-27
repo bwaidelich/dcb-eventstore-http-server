@@ -20,10 +20,10 @@ final class AppendRequest
     /**
      * @throws Problem
      */
-    public static function fromJson(string $json): self
+    public static function fromJson(string $json, bool $binaryData): self
     {
         $message = JsonObject::fromJson($json, ['events', 'condition']);
-        $events = array_map(Messages::event(...), $message->objects('events', ['id', 'type', 'tags', 'data', 'dataBase64', 'contentType', 'metadata']));
+        $events = array_map(static fn(JsonObject $event) => Messages::event($event, $binaryData), $message->objects('events', ['id', 'type', 'tags', 'data', 'dataBase64', 'contentType', 'metadata']));
         $condition = null;
         if ($message->has('condition')) {
             $conditionMessage = $message->object('condition', ['failIfEventsMatch', 'after']);

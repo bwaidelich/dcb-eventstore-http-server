@@ -204,6 +204,7 @@ All options of `HttpApiOptions::create()`:
 | `basePath` | | Path under which the API is mounted, for example `/dcb` |
 | `storeName` | `dcb-eventstore` | Name that is displayed to clients |
 | `allowAppend` | `false` | Whether clients can append events |
+| `binaryData` | `true` | Whether the event store can keep data that isn't valid UTF-8. Set this to `false` for `dcb-eventstore-doctrine` on MySQL, MariaDB and PostgreSQL |
 | `token` | none | Bearer token that clients have to send |
 | `allowedOrigins` | none | Origins of web pages that may use the API (CORS), for example `https://tool.example` |
 | `allowedHosts` | all | Host names that are answered. Set this for servers on the loopback interface, to prevent DNS rebinding |
@@ -218,11 +219,11 @@ If clients get a `401` although they send the correct token, the web server migh
 | Appending | ✓, if `allowAppend` is set |
 | Subscriptions | – |
 
-- **Event ids and content types** can't be stored, so an append with an `id`, or with a `contentType` other than the default, is rejected.
+- **Event ids and content types** can't be stored, so an append with an `id`, or with a `contentType` other than the default, is rejected with `501`.
 - **Metadata** values that aren't strings are returned as JSON, because the API only knows strings.
 - **Event types and tags** have to comply with the rules of `dcb-eventstore`. A query for others matches nothing.
 - **Order:** the API demands that no event appears behind one that was read already. `dcb-eventstore-doctrine` guarantees this from version 7.0. The handler can't make up for an event store that doesn't.
-- **Event data** has to be valid UTF-8 for MySQL/MariaDB and PostgreSQL, and PostgreSQL doesn't allow NUL bytes. Appends with other data are rejected.
+- **Event data** has to be valid UTF-8 for MySQL/MariaDB and PostgreSQL, and PostgreSQL doesn't allow NUL bytes. Appends with other data are rejected. With `binaryData: false` clients know this beforehand for invalid UTF-8.
 
 ## Tests
 

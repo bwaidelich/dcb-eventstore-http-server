@@ -13,7 +13,7 @@ use Wwwision\DCBEventStore\SequencedEvent\SequencePosition;
 final class ReadRequest
 {
     private const int LIMIT_DEFAULT = 100;
-    private const int LIMIT_MAX = 1000;
+    public const int LIMIT_MAX = 1000;
 
     /**
      * @param Query|null $query NULL if no event can match

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Wwwision\DCBEventStoreHttpServer\Tests;
 
 use Closure;
+use Composer\InstalledVersions;
 use DateTimeImmutable;
 use GuzzleHttp\Psr7\HttpFactory;
 use GuzzleHttp\Psr7\ServerRequest;
@@ -50,8 +51,10 @@ final class HttpApiRequestHandlerTest extends TestCase
         self::assertAnswer(200, [
             'protocol' => 'dcb-http-api',
             'version' => '0.1',
+            'server' => ['name' => 'wwwision/dcb-eventstore-http-server', 'version' => InstalledVersions::getPrettyVersion('wwwision/dcb-eventstore-http-server')],
             'store' => ['name' => 'Some store'],
-            'capabilities' => ['append' => false, 'idempotentAppend' => false, 'readBackwards' => true, 'subscribe' => false],
+            'capabilities' => ['append' => false, 'idempotentAppend' => false, 'readBackwards' => true, 'subscribe' => false, 'eventId' => false, 'metadata' => true, 'contentType' => false, 'binaryData' => true],
+            'limits' => ['pageSize' => 1000],
         ], $this->send('GET', '/', options: HttpApiOptions::create(storeName: 'Some store')));
     }
 
@@ -238,13 +241,34 @@ final class HttpApiRequestHandlerTest extends TestCase
             ['{"type": "T", "tags": [], "data": "", "unknown": 1}'],
             ['{"type": "T", "tags": [], "data": "", "metadata": {"a": 1}}'],
             ['{"type": "T", "tags": [], "data": "", "metadata": []}'],
+            ['{"type": "T", "tags": [], "data": "", "id": ""}'],
+            ['{"type": "T", "tags": [], "data": "", "contentType": "json"}'],
             // can't be kept
-            ['{"type": "T", "tags": [], "data": "", "id": "x"}'],
             ['{"type": "T", "tags": [], "data": "", "metadata": {"0": "x"}}'],
+        ];
+    }
+
+    /**
+     * @return iterable<array{string}>
+     */
+    public static function unsupportedEvents(): iterable
+    {
+        yield from [
+            ['{"type": "T", "tags": [], "data": "", "id": "x"}'],
             ['{"type": "T", "tags": [], "data": "", "contentType": "text/plain"}'],
             ['{"type": "T", "tags": [], "data": "", "contentType": "application/octet-stream"}'],
             ['{"type": "T", "tags": [], "dataBase64": "/w==", "contentType": "application/json"}'],
+            ['{"type": "T", "tags": [], "dataBase64": "/w=="}'],
         ];
+    }
+
+    #[DataProvider('unsupportedEvents')]
+    public function test_events_that_the_store_cannot_keep_are_not_supported(string $event): void
+    {
+        $body = '{"events": [{"type": "T", "tags": [], "data": ""}, ' . $event . ']}';
+        $options = HttpApiOptions::create(allowAppend: true, binaryData: false);
+        self::assertProblem(501, 'not-supported', $this->send('POST', '/append', $body, options: $options));
+        self::assertNull($this->eventStore->read(Query::all())->first());
     }
 
     #[DataProvider('invalidEvents')]

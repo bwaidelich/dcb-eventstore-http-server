@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Wwwision\DCBEventStoreHttpServer;
 
+use Composer\InstalledVersions;
 use Exception;
 use InvalidArgumentException;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -30,6 +31,8 @@ use Wwwision\DCBEventStoreHttpServer\Internal\ReadRequest;
  */
 final class HttpApiRequestHandler implements RequestHandlerInterface
 {
+    private const string PACKAGE_NAME = 'wwwision/dcb-eventstore-http-server';
+
     private readonly HttpApiOptions $options;
 
     public function __construct(
@@ -99,14 +102,29 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
         return [
             'protocol' => 'dcb-http-api',
             'version' => '0.1',
+            'server' => ['name' => self::PACKAGE_NAME, ...self::version()],
             'store' => ['name' => $this->options->storeName],
             'capabilities' => [
                 'append' => $this->options->allowAppend,
                 'idempotentAppend' => false,
                 'readBackwards' => true,
                 'subscribe' => false,
+                'eventId' => false,
+                'metadata' => true,
+                'contentType' => false,
+                'binaryData' => $this->options->binaryData,
             ],
+            'limits' => ['pageSize' => ReadRequest::LIMIT_MAX],
         ];
+    }
+
+    /**
+     * @return array{version?: string}
+     */
+    private static function version(): array
+    {
+        $version = InstalledVersions::isInstalled(self::PACKAGE_NAME) ? InstalledVersions::getPrettyVersion(self::PACKAGE_NAME) : null;
+        return $version === null ? [] : ['version' => $version];
     }
 
     private function head(): string|null
@@ -167,7 +185,7 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
         if (!$this->options->allowAppend) {
             throw Problem::notSupported('This server is read-only');
         }
-        $appendRequest = AppendRequest::fromJson(self::jsonBody($request));
+        $appendRequest = AppendRequest::fromJson(self::jsonBody($request), $this->options->binaryData);
         try {
             $position = $this->eventStore->append($appendRequest->events, $appendRequest->condition);
         } catch (ConditionalAppendFailed) {

@@ -9,16 +9,13 @@ const { run } = await import(pathToFileURL(resolve(repository, 'conformance/src/
 
 // Tag of dcb-eventstore only allows letters, digits, "-", "_" and ":"
 const always = ['type and tags are returned'];
-const binary = 'binary event data is returned unchanged';
-const defaults = 'the default content types are accepted and may be left out';
 // all others are limitations of dcb-eventstore-doctrine
 const known = {
   sqlite: [],
-  // reject invalid UTF-8 in event data
-  mariadb: [binary, defaults],
-  mysql: [binary, defaults],
-  // rejects NUL bytes and invalid UTF-8 in event data
-  pgsql: ['event data is returned unchanged', binary, defaults],
+  mariadb: [],
+  mysql: [],
+  // rejects NUL bytes in event data
+  pgsql: ['event data is returned unchanged'],
 };
 const database = process.env.DCB_TEST_DATABASE ?? 'sqlite';
 const expected = [...always, ...known[database]];
