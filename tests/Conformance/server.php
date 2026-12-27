@@ -30,7 +30,12 @@ $handler = new HttpApiRequestHandler(
     $eventStore,
     $factory,
     $factory,
-    HttpApiOptions::create(allowAppend: true, token: 'secret', allowedHosts: ['127.0.0.1']),
+    HttpApiOptions::create(
+        allowAppend: true,
+        token: 'secret',
+        allowedHosts: ['127.0.0.1'],
+        binaryData: (getenv('DCB_TEST_DATABASE') ?: 'sqlite') === 'sqlite',
+    ),
     logger: new class extends AbstractLogger {
         public function log($level, string|Stringable $message, array $context = []): void
         {

@@ -91,9 +91,10 @@ final class Messages
     }
 
     /**
+     * @param bool $binaryData Whether the event store can keep data that isn't valid UTF-8
      * @throws Problem
      */
-    public static function event(JsonObject $message): Event
+    public static function event(JsonObject $message, bool $binaryData): Event
     {
         if ($message->has('data') === $message->has('dataBase64')) {
             throw $message->problem('An event needs either data or dataBase64');
@@ -107,16 +108,16 @@ final class Messages
                 throw $message->problem('dataBase64 is not valid Base64');
             }
         }
-        // the event store has no place for these, and they must not be dropped silently
-        if ($message->has('id')) {
-            throw $message->problem('This event store cannot keep event ids');
+        $contentType = $message->has('contentType') ? $message->string('contentType') : null;
+        if ($contentType !== null && preg_match('~^[^\s/;,]+/[^\s/;,]+(\s*;.*)?$~D', $contentType) !== 1) {
+            throw $message->problem('contentType is not a media type');
         }
-        $defaultContentType = self::isUtf8($data) ? 'application/json' : 'application/octet-stream';
-        if ($message->has('contentType') && $message->string('contentType') !== $defaultContentType) {
-            throw $message->problem("This event store cannot keep content types, so only $defaultContentType is allowed for this data");
+        $id = $message->has('id') ? $message->string('id') : null;
+        if ($id === '') {
+            throw $message->problem('An event id must not be empty');
         }
         try {
-            return Event::create(
+            $event = Event::create(
                 type: $message->string('type'),
                 data: $data,
                 tags: $message->strings('tags'),
@@ -125,6 +126,19 @@ final class Messages
         } catch (InvalidArgumentException $e) {
             throw $message->problem($e->getMessage());
         }
+        // the event store has no place for these, and they must not be dropped silently
+        if ($id !== null) {
+            throw Problem::notSupported('This event store cannot keep event ids');
+        }
+        $isUtf8 = self::isUtf8($data);
+        $defaultContentType = $isUtf8 ? 'application/json' : 'application/octet-stream';
+        if ($contentType !== null && strcasecmp($contentType, $defaultContentType) !== 0) {
+            throw Problem::notSupported("This event store cannot keep content types, so only $defaultContentType is allowed for this data");
+        }
+        if (!$isUtf8 && !$binaryData) {
+            throw Problem::notSupported('This event store cannot keep data that is not valid UTF-8');
+        }
+        return $event;
     }
 
     /**

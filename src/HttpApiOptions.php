@@ -20,6 +20,7 @@ final class HttpApiOptions
         public readonly string $basePath,
         public readonly string $storeName,
         public readonly bool $allowAppend,
+        public readonly bool $binaryData,
         public readonly string|null $token,
         public readonly array $allowedOrigins,
         public readonly array|null $allowedHosts,
@@ -34,6 +35,7 @@ final class HttpApiOptions
      * @param string|null $token Bearer token that clients have to send. Without one, the handler answers everyone who can reach it
      * @param list<string> $allowedOrigins Origins of web pages that may use the API (CORS), for example "https://tool.example"
      * @param list<string>|null $allowedHosts If specified, only requests to one of these host names (without port) are answered. Should be set for servers on the loopback interface, to prevent DNS rebinding
+     * @param bool $binaryData Whether the event store can keep event data that isn't valid UTF-8. Should be disabled for dcb-eventstore-doctrine on MySQL, MariaDB and PostgreSQL
      */
     public static function create(
         string $basePath = '',
@@ -43,6 +45,7 @@ final class HttpApiOptions
         string|null $token = null,
         array $allowedOrigins = [],
         array|null $allowedHosts = null,
+        bool $binaryData = true,
     ): self {
         if ($token === '') {
             throw new InvalidArgumentException('The token must not be empty', 1798289401);
@@ -53,6 +56,6 @@ final class HttpApiOptions
             }
         }
         $basePath = trim($basePath, '/');
-        return new self($basePath === '' ? '' : "/$basePath", $storeName, $allowAppend, $token, $allowedOrigins, $allowedHosts);
+        return new self($basePath === '' ? '' : "/$basePath", $storeName, $allowAppend, $binaryData, $token, $allowedOrigins, $allowedHosts);
     }
 }
