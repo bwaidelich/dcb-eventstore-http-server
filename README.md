@@ -125,7 +125,7 @@ The answer contains the position of the last appended event, for example `{"posi
 
 ### In an existing application
 
-Set `basePath` and route all requests below that path to the handler. The API is then protected by whatever protects the route.
+Set `basePath` and route all requests below that path to the handler. The API is then protected by whatever protects the route. Tools like the [DCB Explorer](https://github.com/bwaidelich/dcb-explorer#in-your-own-application) can be part of the same application and use its login.
 
 With [Slim](https://www.slimframework.com/):
 
@@ -162,6 +162,43 @@ final class DcbHttpApiController
     }
 }
 ```
+
+### Keeping events or parts of them back
+
+Events can contain what not even an administrator should see, for example the token of a link to reset a password. `redact` is called for every event before a client gets it. It returns the event, possibly with other data, tags or metadata, or `null` to hide it:
+
+```php
+use Wwwision\DCBEventStore\Event\Event;
+use Wwwision\DCBEventStore\Event\Tag;
+use Wwwision\DCBEventStore\SequencedEvent\SequencedEvent;
+
+HttpApiOptions::create(
+    redact: static function (SequencedEvent $sequencedEvent): SequencedEvent|null {
+        $event = $sequencedEvent->event;
+        return match ($event->type->value) {
+            'PaymentDetailsChanged' => null,
+            'PasswordResetRequested' => new SequencedEvent(
+                $sequencedEvent->position,
+                $sequencedEvent->recordedAt,
+                Event::create(
+                    $event->type,
+                    ['token' => '[redacted]'] + json_decode($event->data->value, true, flags: JSON_THROW_ON_ERROR),
+                    array_filter(iterator_to_array($event->tags), static fn(Tag $tag) => !str_starts_with($tag->value, 'token:')),
+                    $event->metadata,
+                ),
+            ),
+            default => $sequencedEvent,
+        };
+    },
+);
+```
+
+- **New event types are visible** in this example. If that is too risky, list those that may be seen, and return `null` by default.
+- **Queries** match what is left of an event, so nobody can find out about a tag by asking for it.
+- **What still shows** is that there is something: the positions have gaps, and `/head` counts hidden events, too.
+- **Pages** are filled up with later events. After 10 reads from the event store a page can be shorter, or empty, although `next` is not `null`.
+- **If it throws an exception**, the whole request is answered with a `503`.
+- **`allowAppend`** weakens this, because the condition of an append is checked against the original events.
 
 ### For web pages
 
@@ -207,6 +244,7 @@ All options of `HttpApiOptions::create()`:
 | `binaryData` | `true` | Whether the event store can keep data that isn't valid UTF-8. Set this to `false` for `dcb-eventstore-doctrine` on MySQL, MariaDB and PostgreSQL |
 | `token` | none | Bearer token that clients have to send |
 | `allowedOrigins` | none | Origins of web pages that may use the API (CORS), for example `https://tool.example` |
+| `redact` | none | Changes or hides events before clients get them, see [above](#keeping-events-or-parts-of-them-back) |
 | `allowedHosts` | all | Host names that are answered. Set this for servers on the loopback interface, to prevent DNS rebinding |
 
 If clients get a `401` although they send the correct token, the web server might not pass the `Authorization` header to PHP. Apache with PHP-FPM needs `CGIPassAuth On` for that.

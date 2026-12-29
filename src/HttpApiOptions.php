@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Wwwision\DCBEventStoreHttpServer;
 
+use Closure;
 use InvalidArgumentException;
 use SensitiveParameter;
+use Wwwision\DCBEventStore\SequencedEvent\SequencedEvent;
 
 /**
  * Options for the {@see HttpApiRequestHandler}
@@ -15,6 +17,7 @@ final class HttpApiOptions
     /**
      * @param list<string> $allowedOrigins
      * @param list<string>|null $allowedHosts
+     * @param (Closure(SequencedEvent): (SequencedEvent|null))|null $redact
      */
     private function __construct(
         public readonly string $basePath,
@@ -24,6 +27,7 @@ final class HttpApiOptions
         public readonly string|null $token,
         public readonly array $allowedOrigins,
         public readonly array|null $allowedHosts,
+        public readonly Closure|null $redact,
     ) {}
 
     /**
@@ -36,6 +40,7 @@ final class HttpApiOptions
      * @param list<string> $allowedOrigins Origins of web pages that may use the API (CORS), for example "https://tool.example"
      * @param list<string>|null $allowedHosts If specified, only requests to one of these host names (without port) are answered. Should be set for servers on the loopback interface, to prevent DNS rebinding
      * @param bool $binaryData Whether the event store can keep event data that isn't valid UTF-8. Should be disabled for dcb-eventstore-doctrine on MySQL, MariaDB and PostgreSQL
+     * @param (Closure(SequencedEvent): (SequencedEvent|null))|null $redact Decides what clients get to see of an event: it returns the event, possibly with other data, tags or metadata, or NULL to hide it
      */
     public static function create(
         string $basePath = '',
@@ -46,6 +51,7 @@ final class HttpApiOptions
         array $allowedOrigins = [],
         array|null $allowedHosts = null,
         bool $binaryData = true,
+        Closure|null $redact = null,
     ): self {
         if ($token === '') {
             throw new InvalidArgumentException('The token must not be empty', 1798289401);
@@ -56,6 +62,6 @@ final class HttpApiOptions
             }
         }
         $basePath = trim($basePath, '/');
-        return new self($basePath === '' ? '' : "/$basePath", $storeName, $allowAppend, $binaryData, $token, $allowedOrigins, $allowedHosts);
+        return new self($basePath === '' ? '' : "/$basePath", $storeName, $allowAppend, $binaryData, $token, $allowedOrigins, $allowedHosts, $redact);
     }
 }

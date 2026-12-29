@@ -19,6 +19,7 @@ use Wwwision\DCBEventStore\Exceptions\ConditionalAppendFailed;
 use Wwwision\DCBEventStore\Query\Query;
 use Wwwision\DCBEventStore\ReadOptions;
 use Wwwision\DCBEventStore\SequencedEvent\SequencedEvent;
+use Wwwision\DCBEventStore\SequencedEvent\SequencePosition;
 use Wwwision\DCBEventStoreHttpServer\Internal\AppendRequest;
 use Wwwision\DCBEventStoreHttpServer\Internal\Messages;
 use Wwwision\DCBEventStoreHttpServer\Internal\Problem;
@@ -32,6 +33,9 @@ use Wwwision\DCBEventStoreHttpServer\Internal\ReadRequest;
 final class HttpApiRequestHandler implements RequestHandlerInterface
 {
     private const string PACKAGE_NAME = 'wwwision/dcb-eventstore-http-server';
+
+    /** How often one request reads from the event store at most, if events are hidden */
+    private const int MAX_READS = 10;
 
     private readonly HttpApiOptions $options;
 
@@ -146,22 +150,71 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
         $head = $this->head();
         $after = $request->after?->value;
         $nothingLeft = $after === ($request->backwards ? 0 : PHP_INT_MAX);
-        $events = [];
-        if ($request->query !== null && !$nothingLeft) {
-            $events = $this->readEvents($request->query, ReadOptions::create(
-                // "from" is inclusive, "after" is not
-                from: $after === null ? null : ($request->backwards ? $after - 1 : $after + 1),
-                // one more, to know whether there is a next page
-                limit: $request->limit + 1,
-                backwards: $request->backwards,
-            ));
-        }
-        $page = array_slice($events, 0, $request->limit);
+        [$events, $next] = $request->query === null || $nothingLeft ? [[], null] : $this->page($request, $request->query);
         return [
-            'events' => array_map(Messages::sequencedEventToArray(...), $page),
-            'next' => count($events) > count($page) ? (string) $page[count($page) - 1]->position->value : null,
+            'events' => array_map(Messages::sequencedEventToArray(...), $events),
+            'next' => $next === null ? null : (string) $next->value,
             'head' => $head,
         ];
+    }
+
+    /**
+     * Reads on if events are hidden, so that a page is as full as if they didn't exist. But only up to a point,
+     * because all others could be hidden. The page may then be shorter, or even empty
+     *
+     * @return array{list<SequencedEvent>, SequencePosition|null} The events that clients may see, and the position to go on after
+     */
+    private function page(ReadRequest $request, Query $query): array
+    {
+        $page = [];
+        $after = $request->after;
+        // one more, to know whether there is a next page
+        $limit = $request->limit + 1;
+        for ($reads = 1; ; $reads++) {
+            $events = $this->readEvents($query, ReadOptions::create(
+                // "from" is inclusive, "after" is not
+                from: $after === null ? null : ($request->backwards ? $after->value - 1 : $after->value + 1),
+                limit: $limit,
+                backwards: $request->backwards,
+            ));
+            foreach ($events as $event) {
+                $visible = $this->redact($event);
+                // whoever asks for a tag that was removed must not learn that it exists
+                if ($visible === null || ($visible !== $event && !$query->matchesEvent($visible->event))) {
+                    continue;
+                }
+                if (count($page) === $request->limit) {
+                    return [$page, $page[count($page) - 1]->position];
+                }
+                $page[] = $visible;
+            }
+            $after = $events === [] ? null : $events[count($events) - 1]->position;
+            if ($after === null || count($events) < $limit || $after->value === ($request->backwards ? 0 : PHP_INT_MAX)) {
+                return [$page, null];
+            }
+            if ($reads === self::MAX_READS) {
+                return [$page, $after];
+            }
+            $limit = ReadRequest::LIMIT_MAX;
+        }
+    }
+
+    /**
+     * @return SequencedEvent|null NULL if clients must not see this event
+     */
+    private function redact(SequencedEvent $event): SequencedEvent|null
+    {
+        if ($this->options->redact === null) {
+            return $event;
+        }
+        try {
+            $redacted = ($this->options->redact)($event);
+        } catch (Exception $e) {
+            // better no answer than one with too much in it
+            throw Problem::storeUnavailable($e);
+        }
+        // clients go on after a position, so it has to stay the same
+        return $redacted === null ? null : new SequencedEvent($event->position, $redacted->recordedAt, $redacted->event);
     }
 
     /**
@@ -171,7 +224,8 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
     {
         $position = Messages::position($position);
         $event = $this->readEvents(Query::all(), ReadOptions::create(from: $position, limit: 1))[0] ?? null;
-        if ($event === null || !$event->position->equals($position)) {
+        $event = $event?->position->equals($position) === true ? $this->redact($event) : null;
+        if ($event === null) {
             throw Problem::eventNotFound();
         }
         return Messages::sequencedEventToArray($event);
