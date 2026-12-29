@@ -145,6 +145,82 @@ final class HttpApiRequestHandlerTest extends TestCase
         self::assertSame('5', $answer['head']);
     }
 
+    public function test_events_can_be_hidden_and_redacted(): void
+    {
+        $this->eventStore->append(Events::fromArray([
+            Event::create('ResetRequested', '{"token":"s3cret"}', ['token:s3cret', 'user:1']),
+            Event::create('Internal', '{}', ['user:1']),
+            Event::create('Registered', '{"name":"Ann"}', ['user:1']),
+        ]));
+        $options = HttpApiOptions::create(redact: static fn(SequencedEvent $event) => match ($event->event->type->value) {
+            'Internal' => null,
+            'ResetRequested' => new SequencedEvent(SequencePosition::fromInteger(99), $event->recordedAt, Event::create($event->event->type, '{"token":"…"}', ['user:1'])),
+            default => $event,
+        });
+        $redacted = ['position' => '1', 'recordedAt' => '2026-12-26T13:00:00.123Z', 'event' => ['type' => 'ResetRequested', 'tags' => ['user:1'], 'data' => '{"token":"…"}']];
+        $unchanged = ['position' => '3', 'recordedAt' => '2026-12-26T13:00:00.123Z', 'event' => ['type' => 'Registered', 'tags' => ['user:1'], 'data' => '{"name":"Ann"}']];
+
+        self::assertAnswer(200, ['events' => [$redacted, $unchanged], 'next' => null, 'head' => '3'], $this->send('POST', '/read', '{}', options: $options));
+        self::assertAnswer(200, ['events' => [$unchanged], 'next' => '3', 'head' => '3'], $this->send('POST', '/read', '{"backwards": true, "limit": 1}', options: $options));
+        self::assertAnswer(200, $redacted, $this->send('GET', '/events/1', options: $options));
+        self::assertProblem(404, 'event-not-found', $this->send('GET', '/events/2', options: $options));
+        // nor do queries tell that there is something
+        $nothing = ['events' => [], 'next' => null, 'head' => '3'];
+        self::assertAnswer(200, $nothing, $this->send('POST', '/read', '{"query": {"items": [{"tags": ["token:s3cret"]}]}, "limit": 1}', options: $options));
+        self::assertAnswer(200, $nothing, $this->send('POST', '/read', '{"query": {"items": [{"types": ["Internal"]}]}, "limit": 1}', options: $options));
+    }
+
+    /**
+     * @return iterable<array{string, list<string>, string|null}>
+     */
+    public static function readsWithHiddenEvents(): iterable
+    {
+        // every third event is visible
+        yield ['{"limit": 2}', ['3', '6'], '6'];
+        yield ['{"limit": 2, "after": "6"}', ['9'], null];
+        yield ['{"limit": 3}', ['3', '6', '9'], null];
+        yield ['{"limit": 1, "after": "9"}', [], null];
+        yield ['{"limit": 2, "backwards": true}', ['9', '6'], '6'];
+        yield ['{"limit": 2, "backwards": true, "after": "6"}', ['3'], null];
+    }
+
+    /**
+     * @param list<string> $expectedPositions
+     */
+    #[DataProvider('readsWithHiddenEvents')]
+    public function test_hidden_events_do_not_shorten_pages(string $body, array $expectedPositions, string|null $expectedNext): void
+    {
+        $this->appendNumbered(10);
+        $options = HttpApiOptions::create(redact: static fn(SequencedEvent $event) => $event->position->value % 3 === 0 ? $event : null);
+        $answer = self::decode($this->send('POST', '/read', $body, options: $options));
+        self::assertIsArray($answer['events'] ?? null);
+        self::assertSame($expectedPositions, array_column($answer['events'], 'position'));
+        self::assertSame($expectedNext, $answer['next']);
+    }
+
+    public function test_a_read_ends_even_if_very_many_events_are_hidden(): void
+    {
+        $this->appendNumbered(9100);
+        $options = HttpApiOptions::create(redact: static fn(SequencedEvent $event) => $event->position->value === 9100 ? $event : null);
+        // 2 and 9 times 1000 events are read
+        $answer = self::decode($this->send('POST', '/read', '{"limit": 1}', options: $options));
+        self::assertSame([[], '9002'], [$answer['events'], $answer['next']]);
+        $answer = self::decode($this->send('POST', '/read', '{"limit": 1, "after": "9002"}', options: $options));
+        self::assertIsArray($answer['events']);
+        self::assertSame(['9100'], array_column($answer['events'], 'position'));
+        self::assertNull($answer['next']);
+    }
+
+    public function test_nothing_is_returned_if_redacting_fails(): void
+    {
+        $this->appendNumbered(1);
+        $options = HttpApiOptions::create(redact: static fn() => throw new RuntimeException('secret'));
+        foreach ([$this->send('POST', '/read', '{}', options: $options), $this->send('GET', '/events/1', options: $options)] as $response) {
+            self::assertStringNotContainsString('secret', (string) $response->getBody());
+            self::assertProblem(503, 'store-unavailable', $response);
+        }
+    }
+
     public function test_types_and_tags_that_the_event_store_does_not_allow_match_nothing(): void
     {
         $this->appendNumbered(2);
