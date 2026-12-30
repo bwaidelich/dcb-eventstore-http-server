@@ -6,6 +6,7 @@ namespace Wwwision\DCBEventStoreHttpServer;
 
 use Closure;
 use InvalidArgumentException;
+use Psr\Http\Message\ServerRequestInterface;
 use SensitiveParameter;
 use Wwwision\DCBEventStore\SequencedEvent\SequencedEvent;
 
@@ -17,7 +18,7 @@ final class HttpApiOptions
     /**
      * @param list<string> $allowedOrigins
      * @param list<string>|null $allowedHosts
-     * @param (Closure(SequencedEvent): (SequencedEvent|null))|null $redact
+     * @param (Closure(SequencedEvent, ServerRequestInterface): (SequencedEvent|null))|null $redact
      */
     private function __construct(
         public readonly string $basePath,
@@ -40,7 +41,7 @@ final class HttpApiOptions
      * @param list<string> $allowedOrigins Origins of web pages that may use the API (CORS), for example "https://tool.example"
      * @param list<string>|null $allowedHosts If specified, only requests to one of these host names (without port) are answered. Should be set for servers on the loopback interface, to prevent DNS rebinding
      * @param bool $binaryData Whether the event store can keep event data that isn't valid UTF-8. Should be disabled for dcb-eventstore-doctrine on MySQL, MariaDB and PostgreSQL
-     * @param (Closure(SequencedEvent): (SequencedEvent|null))|null $redact Decides what clients get to see of an event: it returns the event, possibly with other data, tags or metadata, or NULL to hide it
+     * @param (Closure(SequencedEvent, ServerRequestInterface): (SequencedEvent|null))|null $redact Decides what clients get to see of an event: it returns the event, possibly with other data, tags or metadata, or NULL to hide it. The second argument is the request, for example to find out who is signed in
      */
     public static function create(
         string $basePath = '',

@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\AbstractLogger;
 use RuntimeException;
 use Stringable;
@@ -209,6 +210,31 @@ final class HttpApiRequestHandlerTest extends TestCase
         self::assertIsArray($answer['events']);
         self::assertSame(['9100'], array_column($answer['events'], 'position'));
         self::assertNull($answer['next']);
+    }
+
+    public function test_what_is_visible_can_depend_on_the_request(): void
+    {
+        $this->eventStore->append(Events::fromArray([
+            Event::create('OrderPlaced', '{}', ['order:1']),
+            Event::create('InvoiceSent', '{}', ['order:1']),
+        ]));
+        $factory = new HttpFactory();
+        // one handler for all requests, as in a long running process
+        $handler = new HttpApiRequestHandler($this->eventStore, $factory, $factory, HttpApiOptions::create(
+            redact: static fn(SequencedEvent $event, ServerRequestInterface $request) => match ($request->getAttribute('role')) {
+                'admin' => $event,
+                'support' => $event->event->type->value === 'OrderPlaced' ? $event : null,
+                default => null,
+            },
+        ));
+        foreach (['admin' => ['1', '2'], 'support' => ['1'], 'unknown' => []] as $role => $expectedPositions) {
+            $read = new ServerRequest('POST', '/read', ['Content-Type' => 'application/json'], '{}');
+            $answer = self::decode($handler->handle($read->withAttribute('role', $role)));
+            self::assertIsArray($answer['events'] ?? null);
+            self::assertSame($expectedPositions, array_column($answer['events'], 'position'));
+            $event = $handler->handle((new ServerRequest('GET', '/events/2'))->withAttribute('role', $role));
+            self::assertSame($role === 'admin' ? 200 : 404, $event->getStatusCode());
+        }
     }
 
     public function test_nothing_is_returned_if_redacting_fails(): void

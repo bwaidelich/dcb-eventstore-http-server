@@ -200,6 +200,29 @@ HttpApiOptions::create(
 - **If it throws an exception**, the whole request is answered with a `503`.
 - **`allowAppend`** weakens this, because the condition of an append is checked against the original events.
 
+#### Depending on the user
+
+`redact` gets the PSR-7 request as second argument. If your authentication adds the user to it as an attribute, each role can see something else:
+
+```php
+use Psr\Http\Message\ServerRequestInterface;
+
+HttpApiOptions::create(
+    redact: static function (SequencedEvent $sequencedEvent, ServerRequestInterface $request): SequencedEvent|null {
+        $visibleTypes = match ($request->getAttribute('role')) {
+            'admin' => ['CustomerRegistered', 'OrderPlaced', 'OrderShipped'],
+            'support' => ['OrderPlaced', 'OrderShipped'],
+            default => [],
+        };
+        return in_array($sequencedEvent->event->type->value, $visibleTypes, true) ? $sequencedEvent : null;
+    },
+);
+```
+
+- **Use attributes only.** They are set by your application, whereas a client can send any header, cookie or parameter.
+- **Without a known role** nothing should be visible, as in this example.
+- **In a controller** that creates the PSR-7 request itself, add the attribute there: `$handler->handle($psrRequest->withAttribute('role', $role))`.
+
 ### For web pages
 
 Browsers only let web pages of another origin use the API if that origin is allowed:

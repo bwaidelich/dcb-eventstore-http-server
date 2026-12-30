@@ -84,12 +84,12 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
         }
         if (preg_match('~^/events/([^/]+)$~D', $path, $matches) === 1) {
             self::checkMethod($request, 'GET');
-            return $this->event(rawurldecode($matches[1]));
+            return $this->event(rawurldecode($matches[1]), $request);
         }
         [$method, $action] = match ($path) {
             '', '/' => ['GET', $this->info(...)],
             '/head' => ['GET', fn() => ['head' => $this->head()]],
-            '/read' => ['POST', fn() => $this->read(ReadRequest::fromJson(self::jsonBody($request)))],
+            '/read' => ['POST', fn() => $this->read(ReadRequest::fromJson(self::jsonBody($request)), $request)],
             '/append' => ['POST', fn() => $this->append($request)],
             '/subscribe' => ['POST', static fn() => throw Problem::notSupported('This event store has no subscriptions')],
             default => throw Problem::notFound(),
@@ -144,13 +144,13 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
     /**
      * @return array<string, mixed>
      */
-    private function read(ReadRequest $request): array
+    private function read(ReadRequest $request, ServerRequestInterface $httpRequest): array
     {
         // before the events, so that it is never later than what the read has seen
         $head = $this->head();
         $after = $request->after?->value;
         $nothingLeft = $after === ($request->backwards ? 0 : PHP_INT_MAX);
-        [$events, $next] = $request->query === null || $nothingLeft ? [[], null] : $this->page($request, $request->query);
+        [$events, $next] = $request->query === null || $nothingLeft ? [[], null] : $this->page($request, $request->query, $httpRequest);
         return [
             'events' => array_map(Messages::sequencedEventToArray(...), $events),
             'next' => $next === null ? null : (string) $next->value,
@@ -164,7 +164,7 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
      *
      * @return array{list<SequencedEvent>, SequencePosition|null} The events that clients may see, and the position to go on after
      */
-    private function page(ReadRequest $request, Query $query): array
+    private function page(ReadRequest $request, Query $query, ServerRequestInterface $httpRequest): array
     {
         $page = [];
         $after = $request->after;
@@ -178,7 +178,7 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
                 backwards: $request->backwards,
             ));
             foreach ($events as $event) {
-                $visible = $this->redact($event);
+                $visible = $this->redact($event, $httpRequest);
                 // whoever asks for a tag that was removed must not learn that it exists
                 if ($visible === null || ($visible !== $event && !$query->matchesEvent($visible->event))) {
                     continue;
@@ -202,13 +202,13 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
     /**
      * @return SequencedEvent|null NULL if clients must not see this event
      */
-    private function redact(SequencedEvent $event): SequencedEvent|null
+    private function redact(SequencedEvent $event, ServerRequestInterface $httpRequest): SequencedEvent|null
     {
         if ($this->options->redact === null) {
             return $event;
         }
         try {
-            $redacted = ($this->options->redact)($event);
+            $redacted = ($this->options->redact)($event, $httpRequest);
         } catch (Exception $e) {
             // better no answer than one with too much in it
             throw Problem::storeUnavailable($e);
@@ -220,11 +220,11 @@ final class HttpApiRequestHandler implements RequestHandlerInterface
     /**
      * @return array<string, mixed>
      */
-    private function event(string $position): array
+    private function event(string $position, ServerRequestInterface $httpRequest): array
     {
         $position = Messages::position($position);
         $event = $this->readEvents(Query::all(), ReadOptions::create(from: $position, limit: 1))[0] ?? null;
-        $event = $event?->position->equals($position) === true ? $this->redact($event) : null;
+        $event = $event?->position->equals($position) === true ? $this->redact($event, $httpRequest) : null;
         if ($event === null) {
             throw Problem::eventNotFound();
         }
